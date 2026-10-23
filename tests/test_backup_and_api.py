@@ -216,3 +216,55 @@ def test_list_endpoint_restores_registry_newest_first(tmp_path):
     assert [x["evidence_id"] for x in listed] == [second["evidence_id"], first["evidence_id"]]
     assert listed[0]["sha256"] == hashlib.sha256(b"second").hexdigest()
     assert listed[0]["audit_sequence"] == second["audit_sequence"] and listed[0]["analysis_status"] == "pending"
+
+
+def test_verify_endpoint_accepts_unchanged_evidence(tmp_path):
+    app = _make_app(tmp_path)
+    payload = b"original evidence"
+
+    with TestClient(app) as client:
+        uploaded = client.post(
+            "/api/v1/evidence",
+            files={"file": ("proof.bin", payload, "application/octet-stream")},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        record = uploaded.json()
+
+        verified = client.get(
+            f"/api/v1/evidence/{record['evidence_id']}/verify"
+        )
+
+    assert verified.status_code == 200
+    result = verified.json()
+    assert result["intact"] is True
+    assert result["status"] == "verified"
+    assert result["expected_sha256"] == hashlib.sha256(payload).hexdigest()
+    assert result["actual_sha256"] == result["expected_sha256"]
+    assert result["acquisition_event_sha256"] == result["expected_sha256"]
+
+
+def test_verify_endpoint_reports_missing_evidence_file(tmp_path):
+    app = _make_app(tmp_path)
+
+    with TestClient(app) as client:
+        uploaded = client.post(
+            "/api/v1/evidence",
+            files={"file": ("proof.bin", b"original evidence",
+                            "application/octet-stream")},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        record = uploaded.json()
+
+        stored = tmp_path / "evidence" / f"{record['evidence_id']}.bin"
+        stored.unlink()
+
+        verified = client.get(
+            f"/api/v1/evidence/{record['evidence_id']}/verify"
+        )
+
+    assert verified.status_code == 200
+    result = verified.json()
+    assert result["intact"] is False
+    assert result["file_exists"] is False
+    assert result["actual_sha256"] is None
+    assert result["status"] == "integrity_mismatch"
