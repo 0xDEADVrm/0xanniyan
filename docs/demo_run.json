@@ -1,0 +1,192 @@
+{
+  "scenarios": [
+    {
+      "scenario": "A",
+      "title": "Photo time falls inside the CCTV clock span",
+      "video": "CCTV-BASE.mp4",
+      "photo": "IMG-EXIF-INCLIP.jpg",
+      "linked": true,
+      "outcome": "temporally_consistent",
+      "digest": "4f6327893b28d6cde1e4eb8411a952cde800420b56ba2faad380b3d051410d79",
+      "reasons": [
+        "The image_exif_date_time_original of EVD-b5f8baf71ded4863896f01a9cab39cc7 (2026-10-17T10:15:04 to 2026-10-17T10:15:05) falls within the recorded span of the video_overlay_clock of EVD-f02cb307858047a582b007c799eb2642."
+      ],
+      "computed": {
+        "distance_s": 0.0,
+        "tolerance_s": 1.0,
+        "margin_s": -1.0,
+        "tolerance_components": {
+          "clock_uncertainty_s": 1.0,
+          "stated_extra_tolerance_s": 0.0
+        },
+        "same_clock": false,
+        "nearest_subject_interval": [
+          "2026-10-17T10:15:04",
+          "2026-10-17T10:15:05"
+        ],
+        "nearest_reference_interval": [
+          "2026-10-17T10:15:00",
+          "2026-10-17T10:15:06"
+        ],
+        "subject_resolution_s": 1.0,
+        "reference_resolution_s": 1.0
+      },
+      "alternatives": [
+        "Agreement can also result from two clocks that are wrong by the same amount, or from metadata set to match."
+      ],
+      "supporting": [
+        "ela_block_difference:inconclusive",
+        "frame_continuity_checks:no_anomaly_detected"
+      ],
+      "audit_sequence": 9
+    },
+    {
+      "scenario": "B",
+      "title": "Photo time is 2 min 18 s after the clip ends",
+      "video": "CCTV-BASE.mp4",
+      "photo": "IMG-EXIF-MISMATCH.jpg",
+      "linked": true,
+      "outcome": "contradiction_candidate",
+      "digest": "6863427a908109c537b5008f69ab3f8c5cd11523ae2a2cd142a059a4aa2a85a1",
+      "reasons": [
+        "The image_exif_date_time_original of EVD-e7a34e9274d54b89b21f97aea7d55118 (2026-10-17T10:17:40 to 2026-10-17T10:17:41) is 154s outside the video_overlay_clock of EVD-f02cb307858047a582b007c799eb2642 (nearest span 2026-10-17T10:15:00 to 2026-10-17T10:15:06); the allowed tolerance is 1s, so it exceeds it by 153s.",
+        "This is a contradiction candidate for investigation, not a finding that either item was altered."
+      ],
+      "computed": {
+        "distance_s": 154.0,
+        "tolerance_s": 1.0,
+        "margin_s": 153.0,
+        "tolerance_components": {
+          "clock_uncertainty_s": 1.0,
+          "stated_extra_tolerance_s": 0.0
+        },
+        "same_clock": false,
+        "nearest_subject_interval": [
+          "2026-10-17T10:17:40",
+          "2026-10-17T10:17:41"
+        ],
+        "nearest_reference_interval": [
+          "2026-10-17T10:15:00",
+          "2026-10-17T10:15:06"
+        ],
+        "subject_resolution_s": 1.0,
+        "reference_resolution_s": 1.0
+      },
+      "alternatives": [
+        "The device clock was mis-set, in a different time zone, or not adjusted for daylight saving.",
+        "One device clock drifted by more than the declared uncertainty.",
+        "Burned-in overlay text and EXIF metadata are ordinary data: they can be wrong, reset or rewritten by software without any malicious intent.",
+        "The link may be wrong: the items may not belong to the same event or recording context.",
+        "Tampering with one of the items is one possibility among these; this check does not establish it."
+      ],
+      "supporting": [
+        "ela_block_difference:inconclusive",
+        "frame_continuity_checks:no_anomaly_detected"
+      ],
+      "audit_sequence": 15
+    },
+    {
+      "scenario": "C",
+      "title": "Clip's own clock jumps +8 s; photo time falls inside the skipped period",
+      "video": "CCTV-TIMESTAMP-JUMP.mp4",
+      "photo": "IMG-EXIF-INGAP.jpg",
+      "linked": true,
+      "outcome": "contradiction_candidate",
+      "digest": "2a9a0c20b9d224e14d115d24891a2992fc0ceaf0f8303887197b6ffcff7f41f2",
+      "reasons": [
+        "The image_exif_date_time_original of EVD-64ecdca69f064783a6a419c04db7a62d (2026-10-17T10:15:07 to 2026-10-17T10:15:08) is 3s outside the video_overlay_clock of EVD-7e825ec67dbf4dfa8874c759c0f9512d (nearest span 2026-10-17T10:15:11 to 2026-10-17T10:15:14); the allowed tolerance is 1s, so it exceeds it by 2s.",
+        "This is a contradiction candidate for investigation, not a finding that either item was altered."
+      ],
+      "computed": {
+        "distance_s": 3.0,
+        "tolerance_s": 1.0,
+        "margin_s": 2.0,
+        "tolerance_components": {
+          "clock_uncertainty_s": 1.0,
+          "stated_extra_tolerance_s": 0.0
+        },
+        "same_clock": false,
+        "nearest_subject_interval": [
+          "2026-10-17T10:15:07",
+          "2026-10-17T10:15:08"
+        ],
+        "nearest_reference_interval": [
+          "2026-10-17T10:15:11",
+          "2026-10-17T10:15:14"
+        ],
+        "subject_resolution_s": 1.0,
+        "reference_resolution_s": 1.0
+      },
+      "alternatives": [
+        "The reference recording's own clock skips this period (a jump or reset in the burned-in clock), which can arise from a recorder clock adjustment as well as from an edit.",
+        "The device clock was mis-set, in a different time zone, or not adjusted for daylight saving.",
+        "One device clock drifted by more than the declared uncertainty.",
+        "Burned-in overlay text and EXIF metadata are ordinary data: they can be wrong, reset or rewritten by software without any malicious intent.",
+        "The link may be wrong: the items may not belong to the same event or recording context.",
+        "Tampering with one of the items is one possibility among these; this check does not establish it."
+      ],
+      "supporting": [
+        "ela_block_difference:inconclusive",
+        "timestamp_discontinuity:inconsistency"
+      ],
+      "audit_sequence": 24
+    },
+    {
+      "scenario": "D",
+      "title": "Same photo as B, but no link between the items was established",
+      "video": "CCTV-BASE.mp4",
+      "photo": "IMG-EXIF-MISMATCH.jpg",
+      "linked": false,
+      "outcome": "not_comparable",
+      "digest": "ca0409a6fa7603ced1a4193bd8cc5e8ddedee1389f18eac9b7c7a6e02bc743a7",
+      "reasons": [
+        "No explicit link between the two items was provided. Items are never correlated just because both carry a timestamp."
+      ],
+      "computed": {},
+      "alternatives": [],
+      "supporting": [
+        "ela_block_difference:inconclusive",
+        "frame_continuity_checks:no_anomaly_detected"
+      ],
+      "audit_sequence": 27
+    },
+    {
+      "scenario": "E",
+      "title": "Same as B, but the phone clock is not asserted to be synchronised",
+      "video": "CCTV-BASE.mp4",
+      "photo": "IMG-EXIF-MISMATCH.jpg",
+      "linked": true,
+      "outcome": "not_comparable",
+      "digest": "da2aea6a294d481ffc585c7d238d4b87f03a6e5b93e4d9b92b007393bfef2541",
+      "reasons": [
+        "Clock synchronisation is not asserted for: phone.",
+        "Without comparable clocks a time difference cannot be interpreted."
+      ],
+      "computed": {},
+      "alternatives": [],
+      "supporting": [
+        "ela_block_difference:inconclusive",
+        "frame_continuity_checks:no_anomaly_detected"
+      ],
+      "audit_sequence": 30
+    }
+  ],
+  "api_verify": {
+    "chain_valid": true,
+    "checkpoints_valid": true,
+    "anchor_valid": true,
+    "event_count": 30,
+    "public_key_fingerprint": "1aab72e6b4615adcecc2d5f72e39b4dacadabd60cc3ca7052bc86a2f925ddad5",
+    "anchor_error": null,
+    "valid": true
+  },
+  "standalone_verify": {
+    "chain_valid": true,
+    "checkpoints_valid": true,
+    "anchor_valid": true,
+    "event_count": 30,
+    "public_key_fingerprint": "1aab72e6b4615adcecc2d5f72e39b4dacadabd60cc3ca7052bc86a2f925ddad5",
+    "anchor_error": null,
+    "valid": true
+  }
+}

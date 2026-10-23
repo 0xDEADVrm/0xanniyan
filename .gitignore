@@ -1,0 +1,14 @@
+__pycache__/
+.pytest_cache/
+.venv/
+.env
+data/
+private_keys/
+*.sqlite3
+sample_evidence/*.mp4
+
+*.anchor.json
+public_keys/
+node_modules/
+dist/
+.env.local

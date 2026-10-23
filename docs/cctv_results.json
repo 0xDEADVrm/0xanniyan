@@ -1,0 +1,285 @@
+{
+  "cases": [
+    {
+      "id": "CCTV-00",
+      "clip": "BASE",
+      "truth": "none (clean control)",
+      "expect": [],
+      "pattern": null,
+      "frames": 60,
+      "fps": 10.0,
+      "ocr": "0:10:15:00, 10:10:15:01, 20:10:15:02, 30:10:15:03, 40:10:15:04, 50:10:15:05",
+      "flagged": [],
+      "pattern_reported": null,
+      "outcome": "CORRECTLY NOT FLAGGED"
+    },
+    {
+      "id": "CCTV-01",
+      "clip": "DUPLICATE-FRAME",
+      "truth": "frame 30 repeated as frame 31",
+      "expect": [
+        [
+          "duplicate_frame",
+          "frame_indices",
+          31
+        ]
+      ],
+      "corroborate": [
+        "timestamp_second_frame_count",
+        31
+      ],
+      "frames": 61,
+      "fps": 10.0,
+      "ocr": "0:10:15:00, 10:10:15:01, 20:10:15:02, 30:10:15:03, 41:10:15:04, 51:10:15:05",
+      "flagged": [
+        "duplicate_frame [31]",
+        "timestamp_second_frame_count [30, 40]"
+      ],
+      "detected": true,
+      "corroborated": true,
+      "extra_flags": [],
+      "outcome": "DETECTED"
+    },
+    {
+      "id": "CCTV-02",
+      "clip": "REMOVED-FRAME",
+      "truth": "original frame 30 removed (gap between frames 29|30)",
+      "expect": [
+        [
+          "motion_discontinuity",
+          "frame_pair",
+          [
+            29,
+            30
+          ]
+        ]
+      ],
+      "corroborate": [
+        "timestamp_second_frame_count",
+        30
+      ],
+      "frames": 59,
+      "fps": 10.0,
+      "ocr": "0:10:15:00, 10:10:15:01, 20:10:15:02, 30:10:15:03, 39:10:15:04, 49:10:15:05",
+      "flagged": [
+        "motion_discontinuity [29, 30]",
+        "timestamp_second_frame_count [30, 38]"
+      ],
+      "detected": true,
+      "corroborated": true,
+      "extra_flags": [],
+      "outcome": "DETECTED"
+    },
+    {
+      "id": "CCTV-03",
+      "clip": "TIMESTAMP-JUMP",
+      "truth": "burned-in clock jumps +8 s at frame 30, frames continuous",
+      "expect": [
+        [
+          "timestamp_discontinuity",
+          "frame_pair",
+          [
+            29,
+            30
+          ]
+        ]
+      ],
+      "corroborate": null,
+      "frames": 60,
+      "fps": 10.0,
+      "ocr": "0:10:15:00, 10:10:15:01, 20:10:15:02, 30:10:15:11, 40:10:15:12, 50:10:15:13",
+      "flagged": [
+        "timestamp_discontinuity [29, 30]"
+      ],
+      "detected": true,
+      "corroborated": null,
+      "extra_flags": [],
+      "outcome": "DETECTED"
+    },
+    {
+      "id": "CCTV-N1",
+      "clip": "NOISY-BASE",
+      "truth": "none (noisy clean control)",
+      "expect": [],
+      "pattern": "periodic_motion_pattern",
+      "frames": 60,
+      "fps": 10.0,
+      "ocr": "0:10:15:00, 10:10:15:01, 20:10:15:02, 30:10:15:03, 40:10:15:04, 50:10:15:05",
+      "flagged": [],
+      "pattern_reported": true,
+      "outcome": "CORRECTLY NOT FLAGGED"
+    },
+    {
+      "id": "CCTV-N2",
+      "clip": "NOISY-DUPLICATE-FRAME",
+      "truth": "frame 30 repeated as frame 31, sensor noise",
+      "expect": [
+        [
+          "duplicate_frame",
+          "frame_indices",
+          31
+        ]
+      ],
+      "corroborate": [
+        "timestamp_second_frame_count",
+        31
+      ],
+      "frames": 61,
+      "fps": 10.0,
+      "ocr": "0:10:15:00, 10:10:15:01, 20:10:15:02, 30:10:15:03, 41:10:15:04, 51:10:15:05",
+      "flagged": [
+        "duplicate_frame [31]",
+        "timestamp_second_frame_count [30, 40]"
+      ],
+      "detected": true,
+      "corroborated": true,
+      "extra_flags": [],
+      "outcome": "DETECTED"
+    },
+    {
+      "id": "CCTV-N3",
+      "clip": "NOISY-REMOVED-FRAME",
+      "truth": "original frame 30 removed, sensor noise",
+      "expect": [
+        [
+          "motion_discontinuity",
+          "frame_pair",
+          [
+            29,
+            30
+          ]
+        ]
+      ],
+      "corroborate": [
+        "timestamp_second_frame_count",
+        30
+      ],
+      "pattern": "periodic_motion_pattern",
+      "frames": 59,
+      "fps": 10.0,
+      "ocr": "0:10:15:00, 10:10:15:01, 20:10:15:02, 30:10:15:03, 39:10:15:04, 49:10:15:05",
+      "flagged": [
+        "motion_discontinuity [29, 30]",
+        "timestamp_second_frame_count [30, 38]"
+      ],
+      "detected": true,
+      "corroborated": true,
+      "extra_flags": [],
+      "outcome": "DETECTED"
+    },
+    {
+      "id": "FP-02",
+      "clip": "ENCODED-CONTROL",
+      "truth": "legitimate 10 fps -> 7 fps conversion (no edit)",
+      "expect": [],
+      "pattern": "frame_rate_irregularity_pattern",
+      "frames": 42,
+      "fps": 7.0,
+      "ocr": "0:10:15:00, 7:10:15:01, 14:10:15:02, 21:10:15:03, 28:10:15:04, 35:10:15:05",
+      "flagged": [],
+      "pattern_reported": true,
+      "outcome": "CORRECTLY NOT FLAGGED"
+    },
+    {
+      "id": "FP-03",
+      "clip": "STATIC-CONTROL",
+      "truth": "legitimate static scene, identical frames expected",
+      "expect": [],
+      "pattern": "static_scene_limited_analysis",
+      "frames": 60,
+      "fps": 10.0,
+      "ocr": "0:10:15:00, 10:10:15:01, 20:10:15:02, 30:10:15:03, 40:10:15:04, 50:10:15:05",
+      "flagged": [],
+      "pattern_reported": true,
+      "outcome": "CORRECTLY NOT FLAGGED"
+    }
+  ],
+  "findings": {
+    "CCTV-00": [
+      "frame_continuity_checks:no_anomaly_detected"
+    ],
+    "CCTV-01": [
+      "duplicate_frame:suspicious_indicator",
+      "timestamp_second_frame_count:inconsistency"
+    ],
+    "CCTV-02": [
+      "motion_discontinuity:suspicious_indicator",
+      "timestamp_second_frame_count:inconsistency"
+    ],
+    "CCTV-03": [
+      "timestamp_discontinuity:inconsistency"
+    ],
+    "CCTV-N1": [
+      "periodic_motion_pattern:inconclusive",
+      "frame_continuity_checks:no_anomaly_detected"
+    ],
+    "CCTV-N2": [
+      "duplicate_frame:suspicious_indicator",
+      "periodic_motion_pattern:inconclusive",
+      "timestamp_second_frame_count:inconsistency"
+    ],
+    "CCTV-N3": [
+      "periodic_motion_pattern:inconclusive",
+      "motion_discontinuity:suspicious_indicator",
+      "timestamp_second_frame_count:inconsistency"
+    ],
+    "FP-02": [
+      "frame_rate_irregularity_pattern:inconclusive",
+      "frame_continuity_checks:no_anomaly_detected"
+    ],
+    "FP-03": [
+      "static_scene_limited_analysis:inconclusive",
+      "frame_continuity_checks:no_anomaly_detected"
+    ]
+  },
+  "noise_sweep": [
+    {
+      "sigma": 0,
+      "clean": "not flagged",
+      "clean_ocr": "not flagged",
+      "duplicate": "detected",
+      "removed": "detected",
+      "removed_ocr": "detected"
+    },
+    {
+      "sigma": 2,
+      "clean": "not flagged",
+      "clean_ocr": "not flagged",
+      "duplicate": "detected",
+      "removed": "detected",
+      "removed_ocr": "detected"
+    },
+    {
+      "sigma": 4,
+      "clean": "not flagged",
+      "clean_ocr": "not flagged",
+      "duplicate": "detected",
+      "removed": "detected",
+      "removed_ocr": "detected"
+    },
+    {
+      "sigma": 8,
+      "clean": "not flagged",
+      "clean_ocr": "not flagged",
+      "duplicate": "detected",
+      "removed": "MISSED",
+      "removed_ocr": "detected"
+    },
+    {
+      "sigma": 16,
+      "clean": "not flagged",
+      "clean_ocr": "not flagged",
+      "duplicate": "detected",
+      "removed": "MISSED",
+      "removed_ocr": "detected"
+    },
+    {
+      "sigma": 24,
+      "clean": "not flagged",
+      "clean_ocr": "not flagged",
+      "duplicate": "detected",
+      "removed": "MISSED",
+      "removed_ocr": "detected"
+    }
+  ]
+}
