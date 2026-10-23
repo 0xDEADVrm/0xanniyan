@@ -168,3 +168,51 @@ def test_error_responses(env, tmp_path):
     e = upload(client, junk, "text/plain")
     assert client.post(f"/api/v1/evidence/{e['evidence_id']}/analyze").status_code == 415
     assert client.get("/api/v1/correlations/COR-none").status_code == 404
+
+
+def test_missing_frame_metrics_artifact_makes_correlation_not_comparable(env):
+    client, tmp, base, _ = env
+    video = upload(client, base / "CCTV-BASE.mp4")
+    photo = upload(client, base / "IMG-EXIF-INCLIP.jpg")
+
+    # Analyze both evidence files first.
+    for evidence in (video, photo):
+        response = client.post(
+            f"/api/v1/evidence/{evidence['evidence_id']}/analyze"
+        )
+        assert response.status_code == 200, response.text
+
+    # Delete the generated frame-metrics artifact.
+    artifact = next(
+        (tmp / "data" / "artifacts").glob("*frame-metrics.json")
+    )
+    artifact.unlink()
+
+    # Prepare the correlation request.
+    body = {
+        "subject_evidence_id": photo["evidence_id"],
+        "reference_evidence_id": video["evidence_id"],
+        "subject_clock": CAMERA,
+        "reference_clock": DVR,
+        "link": {
+            **LINK,
+            "subject_evidence_id": photo["evidence_id"],
+            "reference_evidence_id": video["evidence_id"],
+        },
+    }
+
+    # Correlation should complete without claiming comparability.
+    response = client.post("/api/v1/correlations", json=body)
+    assert response.status_code == 201, response.text
+
+    result = response.json()["result"]
+
+    assert result["outcome"] == "not_comparable"
+    assert any(
+        "artifact" in reason.lower() and "missing" in reason.lower()
+        for reason in result["reasons"]
+    )
+
+    # Verify audit logging and chain integrity.
+    assert events(tmp)[-1]["event_type"] == "correlation_completed"
+    assert client.get("/api/v1/audit/verify").json()["valid"] is True
