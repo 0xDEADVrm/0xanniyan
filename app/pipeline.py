@@ -25,6 +25,7 @@ from app.audit import AuditLog
 from app.correlation import (ClockSpec, CorrelationResult, EventLink, Observation, ObservationUnavailable,
                              correlate)
 from app.correlation_extractors import image_exif_observation, sha256_file, video_clock_observation
+from app.mediatype import detect, extension_finding
 from app.schemas import Finding
 
 CHUNK = 1 << 20
@@ -43,21 +44,9 @@ class UnsupportedEvidence(ValueError):
 
 
 def sniff_kind(path: Path) -> str | None:
-    """Content-based type detection (stored files have no extension and client MIME types are untrusted).
-
-    DVR exports are often MPEG program streams or transport streams even when named .mp4, so those are
-    recognised too; whether OpenCV can decode the codec inside is reported by the analyzer itself.
-    """
-    with Path(path).open("rb") as fh:
-        head = fh.read(400)
-    if head.startswith(b"\xff\xd8\xff") or head.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image"
-    if (head[4:8] == b"ftyp" or head.startswith(b"\x1aE\xdf\xa3")
-            or head.startswith(b"RIFF") and head[8:12] == b"AVI "
-            or head.startswith(b"\x00\x00\x01\xba") or head.startswith(b"\x00\x00\x01\xb3")   # MPEG PS / ES
-            or (len(head) > 376 and head[0] == 0x47 and head[188] == 0x47 and head[376] == 0x47)):  # MPEG-TS
-        return "video"
-    return None
+    """'image' / 'video' when the analyzers can process the content, else None (decided from bytes only)."""
+    kind = detect(Path(path))["kind"]
+    return kind if kind in ("image", "video") else None
 
 
 def _now() -> str:
@@ -108,13 +97,22 @@ class EvidencePipeline:
     def analyze(self, evidence_id: str) -> dict[str, Any]:
         row = self.verify_stored(evidence_id, "analysis")
         path = Path(row["stored_path"])
-        kind = sniff_kind(path)
+        detected = detect(path)
+        kind = detected["kind"] if detected["kind"] in ("image", "video") else None
         if kind is None:
-            self.audit.append("analysis_refused", {"evidence_id": evidence_id, "reason": "unsupported file type"})
-            raise UnsupportedEvidence("Only JPEG/PNG images and MP4/AVI/MKV/MPEG-PS/TS video are supported.")
+            self.audit.append("analysis_refused", {"evidence_id": evidence_id, "reason": "unsupported file type",
+                                                   "detected": detected["label"], "magic_bytes_hex": detected["magic_hex"],
+                                                   "declared_name": row["original_filename"]})
+            raise UnsupportedEvidence(
+                f"Content detected as: {detected['label']}. Only JPEG/PNG/GIF/WebP images and "
+                "MP4/MOV/AVI/MKV/MPEG-PS/TS video can be analysed; "
+                + ("audio analysis is not implemented." if detected["kind"] == "audio" else "other types are not analysed."))
         analyzer = (ImageForensicsAnalyzer(artifact_dir=self.artifact_dir) if kind == "image"
                     else VideoForensicsAnalyzer(artifact_dir=self.artifact_dir))
         findings: list[Finding] = analyzer.analyze(evidence_id, path)
+        mismatch = extension_finding(evidence_id, row["original_filename"], detected)
+        if mismatch is not None:
+            findings = [mismatch] + findings
         payload = [f.model_dump(mode="json") for f in findings]
         blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         findings_sha = hashlib.sha256(blob.encode()).hexdigest()
