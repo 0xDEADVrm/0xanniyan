@@ -20,3 +20,6 @@ trusted_anchor/
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+# Local recovery backups
+*.before-soft-delete
+frontend/nginx.conf.backup
