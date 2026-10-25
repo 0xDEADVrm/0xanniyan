@@ -1,0 +1,57 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: echoforensics-backend
+    restart: unless-stopped
+    user: "${UID:-1000}:${GID:-1000}"
+
+    env_file:
+      - .env
+
+    environment:
+      ECHOFORENSICS_DATA_DIR: /app/data
+      ECHOFORENSICS_TRUSTED_ANCHOR: /var/lib/echoforensics-anchor/checkpoint.json
+
+    volumes:
+      - ./data:/app/data
+      - ./private_keys:/app/private_keys
+      - ./trusted_anchor:/var/lib/echoforensics-anchor
+
+    expose:
+      - "8000"
+
+    networks:
+      - echoforensics-net
+
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+
+      args:
+        VITE_API_BASE_URL: ""
+
+    container_name: echoforensics-frontend
+    restart: unless-stopped
+
+    depends_on:
+      - backend
+
+    ports:
+      - "127.0.0.1:8080:80"
+
+    networks:
+      - echoforensics-net
+
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  echoforensics-net:
+    driver: bridge

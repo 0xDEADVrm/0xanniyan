@@ -103,17 +103,38 @@ def test_disguised_files_are_analysed_as_what_they_are_and_flagged(tmp_path, sam
         assert client.get("/api/v1/audit/verify").json()["valid"] is True
 
 
-def test_audio_is_refused_honestly_with_the_detected_type_logged(tmp_path, samples):
+def test_audio_is_analysed_and_cannot_be_time_correlated(tmp_path, samples):
+    from app.analyzers.audio import AudioForensicsAnalyzer
     with _client(tmp_path) as client:
-        up = client.post("/api/v1/evidence", files={"file": ("voice.mp3", (samples / "tone.wav").read_bytes(),
-                                                              "audio/mpeg")}).json()
+        client.app.state.pipeline.audio_analyzer = AudioForensicsAnalyzer(use_model=False)
+        voice = client.post("/api/v1/evidence", files={"file": ("voice.wav", (samples / "tone.wav").read_bytes(),
+                                                                 "audio/wav")}).json()
+        out = client.post(f"/api/v1/evidence/{voice['evidence_id']}/analyze")
+        assert out.status_code == 200, out.text
+        cats = [f["category"] for f in out.json()["findings"]]
+        assert out.json()["kind"] == "audio" and "ai_voice_model_unavailable" in cats
+        photo = client.post("/api/v1/evidence", files={"file": ("p.jpg", (samples / "photo.jpg").read_bytes(),
+                                                                 "image/jpeg")}).json()
+        clock = {"clock_id": "c", "utc_offset_minutes": 0, "uncertainty_s": 0.5, "synchronized_to": "NTP",
+                 "asserted_by": "x"}
+        body = {"subject_evidence_id": photo["evidence_id"], "reference_evidence_id": voice["evidence_id"],
+                "subject_clock": {**clock, "clock_id": "a"}, "reference_clock": {**clock, "clock_id": "b"},
+                "link": {"link_id": "L", "subject_evidence_id": photo["evidence_id"],
+                         "reference_evidence_id": voice["evidence_id"], "relation": "captured_during",
+                         "asserted_by": "x", "basis": "same room"}}
+        res = client.post("/api/v1/correlations", json=body).json()["result"]
+        assert res["outcome"] == "not_comparable" and "cannot be time-correlated" in " ".join(res["reasons"])
+        assert client.get("/api/v1/audit/verify").json()["valid"] is True
+
+
+def test_unsupported_types_are_refused_with_the_detected_type_logged(tmp_path, samples):
+    with _client(tmp_path) as client:
+        up = client.post("/api/v1/evidence", files={"file": ("report.pdf", (samples / "paper.pdf").read_bytes(),
+                                                              "application/pdf")}).json()
         r = client.post(f"/api/v1/evidence/{up['evidence_id']}/analyze")
-        assert r.status_code == 415
-        assert "WAV audio" in r.json()["detail"] and "audio analysis is not implemented" in r.json()["detail"]
-        events = client._transport.app.state.audit.events() if hasattr(client, "_transport") else \
-            client.app.state.audit.events()
-        refused = [e for e in events if e["event_type"] == "analysis_refused"][-1]["details"]
-        assert refused["detected"] == "WAV audio" and refused["declared_name"] == "voice.mp3"
+        assert r.status_code == 415 and "PDF document" in r.json()["detail"]
+        refused = [e for e in client.app.state.audit.events() if e["event_type"] == "analysis_refused"][-1]["details"]
+        assert refused["detected"] == "PDF document" and refused["declared_name"] == "report.pdf"
 
 
 def test_dataset_script_inventories_without_touching_the_dataset(tmp_path, samples):
@@ -133,17 +154,17 @@ def test_dataset_script_inventories_without_touching_the_dataset(tmp_path, sampl
     spec = importlib.util.spec_from_file_location("evaluate_dataset", ROOT / "scripts" / "evaluate_dataset.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    rows = mod.evaluate(ds, tmp_path / "out", max_video_mb=50)
+    rows = mod.evaluate(ds, tmp_path / "out", max_video_mb=50, use_model=False)
     mod.write_reports(rows, tmp_path / "out", ds)
     assert before == {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in ds.rglob("*") if p.is_file()}
     by = {r["file"]: r for r in rows}
-    assert by["voice.wav"]["kind"] == "audio" and "NOT IMPLEMENTED" in by["voice.wav"]["notes"][0]
-    assert not by["voice.wav"]["findings"]
+    assert by["voice.wav"]["kind"] == "audio"
+    assert "ai_voice_model_unavailable" in [f["category"] for f in by["voice.wav"]["findings"]]
     for name, shown in (("Mismatched extension/Video.mp4", "image"), ("Mismatched extension/Image.jpg", "video"),
                         ("Mismatched extension/Doc.pdf", "document")):
         assert by[name]["extension_matches"] is False and by[name]["kind"] == shown, name
     assert by["photo.jpg"]["extension_matches"] is True
     assert any(f["category"] == "file_extension_mismatch" for f in by["Mismatched extension/Video.mp4"]["findings"])
     text = (tmp_path / "out" / "report.md").read_text()
-    assert "Extension mismatches: 3" in text and "no audio analysis" in text
+    assert "Extension mismatches: 3" in text and "uncalibrated" in text
     assert (tmp_path / "out" / "inventory.csv").is_file() and (tmp_path / "out" / "report.json").is_file()

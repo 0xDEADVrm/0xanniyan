@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from app.audit import AuditLog, load_or_create_key
 from app.correlation import ClockSpec, EventLink
+from app.security import SecurityMiddleware
 from app.pipeline import EvidenceNotFound, EvidencePipeline, IntegrityFailure, UnsupportedEvidence
 
 CHUNK_SIZE = 1024 * 1024
@@ -53,6 +54,8 @@ def create_app(
     artifact_dir: str | Path | None = None,
     anchor_path: str | Path | None = None,
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
+    api_key: str | None = None,
+    rate_limit_per_min: int | None = None,
 ) -> FastAPI:
     """Create app with explicit paths; production must externally protect anchor/key."""
     base = Path(os.environ.get("ECHOFORENSICS_DATA_DIR", "data")).resolve()
@@ -83,21 +86,41 @@ def create_app(
             size_bytes INTEGER NOT NULL, media_type TEXT NOT NULL,
             acquired_at TEXT NOT NULL
         )""")
+        # Additive migration: existing evidence remains active by default.
+        columns = {
+            row[1] for row in con.execute(
+                "PRAGMA table_info(evidence_records)"
+            ).fetchall()
+        }
+        if "deleted_at" not in columns:
+            con.execute(
+                "ALTER TABLE evidence_records ADD COLUMN deleted_at TEXT"
+            )
 
     artifacts = Path(artifact_dir or base / "artifacts").resolve()
     if anchor == artifacts or artifacts in anchor.parents:
         raise ValueError("Trusted anchor must not be inside the analysis artifact directory")
     pipeline = EvidencePipeline(db_path=db, audit=audit, artifact_dir=artifacts)
 
-    app = FastAPI(title="ECHOFORENSICS 2.0 API", version="0.3.0")
+    api_key = api_key or os.environ.get("ECHOFORENSICS_API_KEY") or None
+    if api_key is not None and len(api_key) < 16:
+        raise ValueError("ECHOFORENSICS_API_KEY must be at least 16 characters")
+    rate = rate_limit_per_min or int(os.environ.get("ECHOFORENSICS_RATE_LIMIT_PER_MIN", "240"))
+    # Interactive docs would advertise the whole surface; keep them only for unauthenticated local development.
+    app = FastAPI(title="ECHOFORENSICS 2.0 API", version="0.4.0",
+                  docs_url=None if api_key else "/docs", redoc_url=None, openapi_url=None if api_key else "/openapi.json")
     cors_origins = [x.strip() for x in os.environ.get(
         "ECHOFORENSICS_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
     ).split(",") if x.strip()]
+    # Security is added first (inner) and CORS last (outer) so that 401/429 replies still carry CORS headers and the
+    # browser UI can show the real error instead of an opaque network failure.
+    app.add_middleware(SecurityMiddleware, api_key=api_key, rate_limit_per_min=rate, max_upload_bytes=max_upload_bytes)
     app.add_middleware(
         CORSMiddleware, allow_origins=cors_origins,
-        allow_credentials=False, allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type", "Authorization", "Idempotency-Key"],
+        allow_credentials=False, allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Content-Type", "Authorization", "Idempotency-Key", "X-API-Key"],
     )
+    app.state.auth_enabled = api_key is not None
     app.state.audit = audit
     app.state.db_path = db
     app.state.evidence_dir = store
@@ -105,7 +128,7 @@ def create_app(
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "service": "echoforensics-api"}
+        return {"status": "ok", "service": "echoforensics-api", "auth": "required" if app.state.auth_enabled else "disabled"}
 
     @app.post("/api/v1/evidence", response_model=AcquisitionResponse, status_code=201)
     async def acquire_evidence(file: UploadFile = File(...)):
@@ -136,7 +159,10 @@ def create_app(
             try:
                 with sqlite3.connect(db) as con:
                     con.execute(
-                        "INSERT INTO evidence_records VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        """INSERT INTO evidence_records (
+                            evidence_id, original_filename, stored_path, sha256,
+                            size_bytes, media_type, acquired_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
                         (evidence_id, original_filename, str(destination), sha256, size, media_type, acquired_at),
                     )
                 event_details = {
@@ -198,7 +224,11 @@ def create_app(
                        if e["event_type"] == "evidence_acquired"}
         with sqlite3.connect(db) as con:
             con.row_factory = sqlite3.Row
-            rows = con.execute("SELECT * FROM evidence_records ORDER BY acquired_at DESC").fetchall()
+            rows = con.execute(
+                """SELECT * FROM evidence_records
+                   WHERE deleted_at IS NULL
+                   ORDER BY acquired_at DESC"""
+            ).fetchall()
             analyzed = {r[0] for r in con.execute("SELECT evidence_id FROM analyses").fetchall()}
         return [{"evidence_id": r["evidence_id"], "original_filename": r["original_filename"],
                  "sha256": r["sha256"], "size_bytes": r["size_bytes"], "media_type": r["media_type"],
@@ -206,12 +236,78 @@ def create_app(
                  "status": "acquired", "analysis_status": "complete" if r["evidence_id"] in analyzed else "pending",
                  "anchor_synced": True} for r in rows]
 
+    def _require_active_evidence(evidence_id: str) -> sqlite3.Row:
+        """Return an active evidence row or raise 404 for missing/soft-deleted evidence."""
+        with sqlite3.connect(db) as con:
+            con.row_factory = sqlite3.Row
+            row = con.execute(
+                """SELECT * FROM evidence_records
+                   WHERE evidence_id = ? AND deleted_at IS NULL""",
+                (evidence_id,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Active evidence record not found")
+        return row
+
+    @app.delete("/api/v1/evidence/{evidence_id}")
+    def delete_evidence(evidence_id: str):
+        """Soft-delete an evidence record without deleting its file or forensic history."""
+        _require_active_evidence(evidence_id)
+        deleted_at = datetime.now(timezone.utc).isoformat()
+
+        # Audit append commits its DB event before writing the external anchor.
+        # If either operation fails, do not hide the evidence.
+        try:
+            event = audit.append(
+                "evidence_soft_delete_requested",
+                {
+                    "evidence_id": evidence_id,
+                    "deleted_at": deleted_at,
+                    "preservation": "original_file_and_forensic_history_retained",
+                },
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Audit anchoring failed; evidence remains visible",
+            ) from exc
+
+        try:
+            with sqlite3.connect(db) as con:
+                result = con.execute(
+                    """UPDATE evidence_records
+                       SET deleted_at = ?
+                       WHERE evidence_id = ? AND deleted_at IS NULL""",
+                    (deleted_at, evidence_id),
+                )
+                if result.rowcount != 1:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Evidence state changed; refresh and retry",
+                    )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="Audit event recorded, but evidence state was not updated",
+            ) from exc
+
+        return {
+            "evidence_id": evidence_id,
+            "deleted": True,
+            "deleted_at": deleted_at,
+            "audit_sequence": event["sequence"],
+        }
+
     @app.get("/api/v1/evidence/{evidence_id}/verify")
     def verify_evidence(evidence_id: str):
         with sqlite3.connect(db) as con:
             con.row_factory = sqlite3.Row
             row = con.execute(
-                "SELECT * FROM evidence_records WHERE evidence_id = ?", (evidence_id,)
+                """SELECT * FROM evidence_records
+                   WHERE evidence_id = ? AND deleted_at IS NULL""",
+                (evidence_id,),
             ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Evidence record not found")
@@ -267,10 +363,13 @@ def create_app(
 
     @app.post("/api/v1/evidence/{evidence_id}/analyze")
     def analyze_evidence(evidence_id: str):
+        _require_active_evidence(evidence_id)
         return _guard(lambda: pipeline.analyze(evidence_id))
 
     @app.get("/api/v1/evidence/{evidence_id}/findings")
     def evidence_findings(evidence_id: str):
+        _require_active_evidence(evidence_id)
+
         def run():
             kind, findings, row = pipeline.stored_findings(evidence_id)
             return {"evidence_id": evidence_id, "kind": kind, "findings_sha256": row["findings_sha256"],
@@ -280,6 +379,8 @@ def create_app(
     @app.post("/api/v1/correlations", status_code=201)
     def create_correlation(request: CorrelationRequest):
         def run():
+            _require_active_evidence(request.subject_evidence_id)
+            _require_active_evidence(request.reference_evidence_id)
             result = pipeline.correlate(
                 subject_evidence_id=request.subject_evidence_id, reference_evidence_id=request.reference_evidence_id,
                 link=request.link, subject_clock=request.subject_clock, reference_clock=request.reference_clock,
@@ -320,6 +421,12 @@ async def _unconfigured_lifespan(_app):
     yield  # pragma: no cover - makes this an async context manager
 
 if os.environ.get("ECHOFORENSICS_TRUSTED_ANCHOR"):
+    if not os.environ.get("ECHOFORENSICS_API_KEY") and os.environ.get("ECHOFORENSICS_ALLOW_NO_AUTH") != "1":
+        import secrets
+        os.environ["ECHOFORENSICS_API_KEY"] = secrets.token_urlsafe(24)
+        print("\n[echoforensics] ECHOFORENSICS_API_KEY was not set; generated one for this run:\n  "
+              + os.environ["ECHOFORENSICS_API_KEY"] + "\n  Enter it in the web UI. Set the variable to keep a fixed key.\n",
+              flush=True)
     app = create_app()
 else:
     app = FastAPI(

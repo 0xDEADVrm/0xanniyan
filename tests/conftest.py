@@ -65,3 +65,8 @@ def photos(video_dir):
     gen.OUT = video_dir
     gen.make_images()
     return video_dir
+
+
+# Tests must never try to download model weights; model behaviour is tested with stub classifiers only.
+import os as _os
+_os.environ.setdefault("ECHOFORENSICS_DISABLE_AI", "1")

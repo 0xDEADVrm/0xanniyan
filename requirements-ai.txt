@@ -1,0 +1,6 @@
+# Optional: synthetic-voice model support for the audio analyzer (large download, ~2 GB with torch).
+# Install in the same virtual environment:  pip install -r requirements-ai.txt
+# The first run downloads the model weights from Hugging Face (needs internet); set ECHOFORENSICS_AUDIO_MODEL to
+# use a different audio-classification model. Without these packages the analyzer reports "model unavailable".
+torch
+transformers>=4.40

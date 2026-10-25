@@ -12,3 +12,4 @@ public_keys/
 node_modules/
 dist/
 .env.local
+trusted_anchor/

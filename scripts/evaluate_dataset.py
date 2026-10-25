@@ -4,7 +4,7 @@
 
 For every file it records size, SHA-256, the type detected from the file's bytes, whether the file extension
 matches that content, and what the existing analyzers say (images: EXIF + ELA; video: frame continuity and
-burned-in clock). Audio and documents are inventoried only: audio analysis is NOT implemented, and the report
+burned-in clock). Audio and documents are inventoried only: audio gets a signal check plus an optional uncalibrated model score, and the report
 says so rather than guessing. Nothing in the dataset is modified or copied.
 
 Outputs: report.md (human readable), report.json (full findings), inventory.csv.
@@ -27,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app.analyzers.audio import AudioForensicsAnalyzer  # noqa: E402
 from app.analyzers.image import ImageForensicsAnalyzer, _get_exif  # noqa: E402
 from app.analyzers.video import VideoForensicsAnalyzer, tesseract_command  # noqa: E402
 from app.mediatype import detect, extension_finding, extension_matches  # noqa: E402
@@ -56,11 +57,12 @@ def probe(path: Path) -> dict:
         return {}
 
 
-def evaluate(dataset: Path, out_dir: Path, *, max_video_mb: float) -> list[dict]:
+def evaluate(dataset: Path, out_dir: Path, *, max_video_mb: float, use_model: bool = True) -> list[dict]:
     files = sorted(p for p in dataset.rglob("*") if p.is_file())
     work = Path(tempfile.mkdtemp(prefix="echo-eval-"))
     image_an = ImageForensicsAnalyzer(artifact_dir=work / "img")
     video_an = VideoForensicsAnalyzer(artifact_dir=work / "vid")
+    audio_an = AudioForensicsAnalyzer(use_model=use_model)
     rows = []
     for i, path in enumerate(files, 1):
         rel = str(path.relative_to(dataset))
@@ -85,8 +87,7 @@ def evaluate(dataset: Path, out_dir: Path, *, max_video_mb: float) -> list[dict]
                     row["findings"] += [f.model_dump(mode="json") for f in video_an.analyze(eid, path)]
             elif det["kind"] == "audio":
                 row["probe"] = probe(path)
-                row["notes"].append("AUDIO ANALYSIS NOT IMPLEMENTED: inventoried and hashed only; no authenticity "
-                                    "or AI-voice judgement is made")
+                row["findings"] += [f.model_dump(mode="json") for f in audio_an.analyze(eid, path)]
             else:
                 row["notes"].append(f"{det['label']}: inventoried and hashed only")
         except Exception as exc:  # one bad file must not stop the run
@@ -140,7 +141,7 @@ def write_reports(rows: list[dict], out_dir: Path, dataset: Path) -> None:
             lines.append(f"| {r['file']} | " + " | ".join(str(r["exif"].get(k, "")) for k in EXIF_FIELDS) + " |")
     lines += ["", "## Reading this report honestly", "",
               "- A finding is an observation to investigate. None of these is a verdict of tampering.",
-              "- Audio files are inventoried only; no audio analysis exists in this build.",
+              "- Audio: a digital-silence check, plus a pretrained model score only if the optional AI packages were installed. A model score is uncalibrated and is not a verdict; check the audio rows' findings for 'model unavailable'.",
               "- Compare each file's result with the organisers' description sheets before drawing conclusions, and "
               "report both detections and misses."]
     (out_dir / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -151,10 +152,11 @@ def main() -> None:
     ap.add_argument("dataset", type=Path)
     ap.add_argument("--output", type=Path, default=Path("dataset_report"))
     ap.add_argument("--max-video-mb", type=float, default=150.0)
+    ap.add_argument("--no-model", action="store_true", help="skip the optional AI voice model")
     args = ap.parse_args()
     if not args.dataset.is_dir():
         sys.exit(f"Not a folder: {args.dataset}")
-    rows = evaluate(args.dataset, args.output, max_video_mb=args.max_video_mb)
+    rows = evaluate(args.dataset, args.output, max_video_mb=args.max_video_mb, use_model=not args.no_model)
     write_reports(rows, args.output, args.dataset)
     print(f"\nWrote {args.output}/report.md, report.json, inventory.csv")
 

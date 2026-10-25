@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowRight, BadgeCheck, Check, CheckCircle2,
-  ChevronDown, Clock3, FileCheck2, FileImage, FileSearch, FileVideo, Fingerprint, GitCompareArrows,
+  ChevronDown, Clock3, FileAudio, FileCheck2, FileImage, FileSearch, FileVideo, Fingerprint, GitCompareArrows,
   History, Link2, LoaderCircle, LockKeyhole, Menu, Plus, RefreshCw, ScanSearch, ShieldAlert,
-  ShieldCheck, UploadCloud, XCircle,
+  ShieldCheck, UploadCloud, XCircle, KeyRound, LogOut,
 } from 'lucide-react';
 import {
-  analyzeEvidence, createCorrelation, getFindings, getHealth, listEvidence, uploadEvidence, verifyAudit, verifyEvidence,
+  AuthError, analyzeEvidence, createCorrelation, getApiKey, getFindings, getHealth, listEvidence, setApiKey, uploadEvidence,
+  verifyAudit, verifyEvidence,
 } from './api';
 import type {
   AcquisitionResponse, AuditVerification, CorrelationResponse, EvidenceIntegrityResponse, Finding,
@@ -66,6 +67,9 @@ export default function App() {
   const [tolerance, setTolerance] = useState('0');
   const [correlating, setCorrelating] = useState(false);
   const [correlation, setCorrelation] = useState<CorrelationResponse | null>(null);
+  const [needKey, setNeedKey] = useState(false);
+  const [keyInput, setKeyInput] = useState('');
+  const [authTick, setAuthTick] = useState(0);
   const [audit, setAudit] = useState<AuditVerification | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
 
@@ -79,9 +83,9 @@ export default function App() {
         return item;
       }));
       setItems(prev => prev.length ? prev : restored);
-    }).catch(() => { /* API offline: the health pill already says so */ });
-  }, []);
-  useEffect(() => { getHealth().then(() => setHealth('online')).catch(() => setHealth('offline')); }, []);
+    }).catch(err => { if (err instanceof AuthError) setNeedKey(true); /* otherwise API offline: the health pill says so */ });
+  }, [authTick]);
+  useEffect(() => { getHealth().then(h => { setHealth('online'); if (h.auth === 'required' && !getApiKey()) setNeedKey(true); }).catch(() => setHealth('offline')); }, [authTick]);
   useEffect(() => {
     if (!selected && items.length) setSelected(items[0].evidence_id);
     if (!pairTouched) {  // until the analyst chooses, suggest: subject = newest photo, reference = newest video
@@ -166,7 +170,18 @@ export default function App() {
     finally { setAuditLoading(false); }
   }
 
+  function submitKey() { setApiKey(keyInput.trim()); setKeyInput(''); setNeedKey(false); setGlobalError(''); setAuthTick(t => t + 1); }
+  function lock() { setApiKey(''); setItems([]); setSelected(null); setNeedKey(true); }
+
   const findingCount = items.reduce((sum, x) => sum + (x.findings?.length ?? 0), 0);
+
+  if (needKey) return <div className="login-wrap"><form className="login-card" onSubmit={e => { e.preventDefault(); if (keyInput.trim()) submitKey(); }}>
+    <div className="brand-mark"><KeyRound size={22}/></div>
+    <div><h1>Unlock the workspace</h1><p>The backend requires an API key. It is printed in the terminal where the server started (or set in <code>ECHOFORENSICS_API_KEY</code>). It is kept only for this browser tab.</p></div>
+    {getApiKey() && <div className="inline-error">The saved key was rejected. Check it and try again.</div>}
+    <input className="login-input" type="password" autoFocus autoComplete="off" placeholder="API key" value={keyInput} onChange={e => setKeyInput(e.target.value)}/>
+    <button type="submit" className="button button-primary w-full" disabled={!keyInput.trim()}><KeyRound size={16}/> Unlock</button>
+  </form></div>;
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -184,7 +199,7 @@ export default function App() {
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><div className="mobile-brand"><Fingerprint size={20}/> ECHOFORENSICS</div><div className="breadcrumb">Workspace <span>/</span> {tab === 'evidence' ? 'Evidence review' : tab === 'correlation' ? 'Cross-modal correlation' : 'Audit verification'}</div><div className="topbar-right"><span className={`api-pill ${health}`}><i/> API {health === 'checking' ? 'checking' : health}</span><button className="icon-button" title="Refresh API status" onClick={() => getHealth().then(() => setHealth('online')).catch(() => setHealth('offline'))}><RefreshCw size={16}/></button></div></header>
+      <header className="topbar"><div className="mobile-brand"><Fingerprint size={20}/> ECHOFORENSICS</div><div className="breadcrumb">Workspace <span>/</span> {tab === 'evidence' ? 'Evidence review' : tab === 'correlation' ? 'Cross-modal correlation' : 'Audit verification'}</div><div className="topbar-right"><span className={`api-pill ${health}`}><i/> API {health === 'checking' ? 'checking' : health}</span><button className="icon-button" title="Lock (forget the API key)" onClick={lock}><LogOut size={16}/></button><button className="icon-button" title="Refresh API status" onClick={() => getHealth().then(() => setHealth('online')).catch(() => setHealth('offline'))}><RefreshCw size={16}/></button></div></header>
       <div className="page-content">
         <div className="page-heading"><div><div className="eyebrow">DIGITAL EVIDENCE AUTHENTICITY & INTEGRITY</div><h1>{tab === 'evidence' ? 'Evidence workspace' : tab === 'correlation' ? 'Cross-modal correlation' : 'Audit verification'}</h1><p>{tab === 'evidence' ? 'Acquire files, verify their integrity, and inspect measured forensic findings.' : tab === 'correlation' ? 'Compare linked evidence observations without turning discrepancies into tampering verdicts.' : 'Verify the recorded event chain and review evidence integrity checks.'}</p></div><div className="page-actions"><span className="privacy-label"><LockKeyhole size={14}/> Local API connection</span></div></div>
 
@@ -199,20 +214,20 @@ export default function App() {
 
         {tab === 'evidence' && <div className="evidence-layout">
           <section className="panel evidence-panel">
-            <div className="panel-header"><div><h2>Evidence registry</h2><p>Files are hashed on acquisition and stored under generated names.</p></div><label className={`button button-primary ${uploading ? 'disabled' : ''}`}><UploadCloud size={16}/>{uploading ? 'Uploading…' : 'Add evidence'}<input type="file" multiple accept="image/jpeg,image/png,video/mp4,video/x-msvideo,video/x-matroska,.mp4,.avi,.mkv,.jpg,.jpeg,.png" disabled={uploading || health !== 'online'} onChange={e => { if (e.target.files) void handleFiles(e.target.files); e.currentTarget.value = ''; }}/></label></div>
+            <div className="panel-header"><div><h2>Evidence registry</h2><p>Files are hashed on acquisition and stored under generated names.</p></div><label className={`button button-primary ${uploading ? 'disabled' : ''}`}><UploadCloud size={16}/>{uploading ? 'Uploading…' : 'Add evidence'}<input type="file" multiple accept="image/jpeg,image/png,video/mp4,video/x-msvideo,video/x-matroska,audio/wav,audio/x-wav,audio/mpeg,.mp4,.avi,.mkv,.jpg,.jpeg,.png,.wav,.mp3,.m4a,.aac,.ogg,.flac" disabled={uploading || health !== 'online'} onChange={e => { if (e.target.files) void handleFiles(e.target.files); e.currentTarget.value = ''; }}/></label></div>
             <div className={`dropzone ${dragging ? 'dragging' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length) void handleFiles(e.dataTransfer.files); }}>
-              <div className="drop-icon"><ArrowDownToLine size={21}/></div><div><b>Drop evidence files here</b><span>JPEG, PNG, MP4, AVI or MKV · API upload limit applies</span></div><span className="drop-or">OR</span><label className="button button-secondary button-small">Browse files<input type="file" multiple accept="image/jpeg,image/png,video/mp4,video/x-msvideo,video/x-matroska,.mp4,.avi,.mkv,.jpg,.jpeg,.png" disabled={uploading || health !== 'online'} onChange={e => { if (e.target.files) void handleFiles(e.target.files); e.currentTarget.value = ''; }}/></label>
+              <div className="drop-icon"><ArrowDownToLine size={21}/></div><div><b>Drop evidence files here</b><span>JPEG, PNG, MP4, AVI, MKV or audio (WAV, MP3, M4A) · API upload limit applies</span></div><span className="drop-or">OR</span><label className="button button-secondary button-small">Browse files<input type="file" multiple accept="image/jpeg,image/png,video/mp4,video/x-msvideo,video/x-matroska,audio/wav,audio/x-wav,audio/mpeg,.mp4,.avi,.mkv,.jpg,.jpeg,.png,.wav,.mp3,.m4a,.aac,.ogg,.flac" disabled={uploading || health !== 'online'} onChange={e => { if (e.target.files) void handleFiles(e.target.files); e.currentTarget.value = ''; }}/></label>
             </div>
             <div className="registry-toolbar"><span>{items.length} {items.length === 1 ? 'item' : 'items'}</span><span className="muted">Newest first · restored from the backend on reload</span></div>
             {items.length === 0 ? <div className="empty-state"><div className="empty-graphic"><UploadCloud size={28}/></div><h3>No evidence acquired yet</h3><p>Upload a CCTV clip and an image to begin the analysis workflow.</p></div> : <div className="evidence-list">{items.map(item => <button key={item.evidence_id} className={`evidence-row ${selected === item.evidence_id ? 'selected' : ''}`} onClick={() => setSelected(item.evidence_id)}>
-              <div className={`file-icon ${item.media_type.startsWith('video/') ? 'video' : 'image'}`}>{item.media_type.startsWith('video/') ? <FileVideo size={19}/> : <FileImage size={19}/>}</div><div className="file-main"><b>{item.original_filename}</b><span>{item.evidence_id}</span><code>{shortHash(item.sha256)}</code></div><div className="file-meta"><span>{fmtBytes(item.size_bytes)}</span><span>{dateTime(item.acquired_at)}</span></div><div className="row-status">{item.integrity ? <span className={`tiny-status ${item.integrity.intact ? 'good' : 'bad'}`}>{item.integrity.intact ? 'Verified' : 'Mismatch'}</span> : item.findings ? <span className="tiny-status info">Analyzed</span> : <span className="tiny-status neutral">Pending</span>}<ChevronDown size={15}/></div>
+              <div className={`file-icon ${item.media_type.startsWith('video/') ? 'video' : 'image'}`}>{item.media_type.startsWith('video/') ? <FileVideo size={19}/> : item.media_type.startsWith('audio/') ? <FileAudio size={19}/> : <FileImage size={19}/>}</div><div className="file-main"><b>{item.original_filename}</b><span>{item.evidence_id}</span><code>{shortHash(item.sha256)}</code></div><div className="file-meta"><span>{fmtBytes(item.size_bytes)}</span><span>{dateTime(item.acquired_at)}</span></div><div className="row-status">{item.integrity ? <span className={`tiny-status ${item.integrity.intact ? 'good' : 'bad'}`}>{item.integrity.intact ? 'Verified' : 'Mismatch'}</span> : item.findings ? <span className="tiny-status info">Analyzed</span> : <span className="tiny-status neutral">Pending</span>}<ChevronDown size={15}/></div>
             </button>)}</div>}
           </section>
 
           <section className="panel detail-panel">
             <div className="panel-header"><div><h2>Evidence details</h2><p>Integrity status and analysis output</p></div><Fingerprint size={20} className="header-icon"/></div>
             {!selectedItem ? <div className="empty-detail"><FileSearch size={28}/><p>Select an evidence item to inspect details.</p></div> : <>
-              <div className="detail-file"><div className={`file-icon large ${selectedItem.media_type.startsWith('video/') ? 'video' : 'image'}`}>{selectedItem.media_type.startsWith('video/') ? <FileVideo size={23}/> : <FileImage size={23}/>}</div><div><h3>{selectedItem.original_filename}</h3><span>{selectedItem.kind ? `${selectedItem.kind.toUpperCase()} evidence` : selectedItem.media_type}</span></div></div>
+              <div className="detail-file"><div className={`file-icon large ${selectedItem.media_type.startsWith('video/') ? 'video' : 'image'}`}>{selectedItem.media_type.startsWith('video/') ? <FileVideo size={23}/> : selectedItem.media_type.startsWith('audio/') ? <FileAudio size={23}/> : <FileImage size={23}/>}</div><div><h3>{selectedItem.original_filename}</h3><span>{selectedItem.kind ? `${selectedItem.kind.toUpperCase()} evidence` : selectedItem.media_type}</span></div></div>
               <DetailField label="Evidence ID" value={selectedItem.evidence_id}/><DetailField label="SHA-256" value={selectedItem.sha256} mono/><DetailField label="Size" value={fmtBytes(selectedItem.size_bytes)}/><DetailField label="Acquired at" value={dateTime(selectedItem.acquired_at)}/><DetailField label="Acquisition audit sequence" value={String(selectedItem.audit_sequence)}/>
               <div className="integrity-card"><div className="integrity-card-head"><span className="integrity-icon"><ShieldCheck size={17}/></span><div><b>Stored-file integrity</b><span>{selectedItem.integrity ? (selectedItem.integrity.intact ? 'Hash matches acquisition record' : 'Stored bytes differ from expected hash') : 'Not checked in this session'}</span></div></div>{selectedItem.integrity && <div className={`integrity-result ${selectedItem.integrity.intact ? 'good' : 'bad'}`}>{selectedItem.integrity.intact ? <CheckCircle2 size={15}/> : <ShieldAlert size={15}/>} {selectedItem.integrity.status.replace('_', ' ')}</div>}</div>
               {selectedItem.error && <div className="inline-error">{selectedItem.error}</div>}
